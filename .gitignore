@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Backups
+*.bak
+*~
+
+# Local tools / editor settings
+.claude/
+.vscode/
+.DS_Store
+
+# Scripts not part of the release
+extra/RunSinglePoint.py
+
+# Run outputs and data 
+*.xyz
+*.dat
+cv_force
+cv_derivs
+COLVAR
+*.yaml
