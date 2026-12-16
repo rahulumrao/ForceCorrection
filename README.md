@@ -59,7 +59,7 @@ The tool currently supports chain-geometric CVs only; see
 **Example.** Diels-Alder reaction biased with `MOVINGRESTRAINT` on two `DISTANCE` CVs. Reference ("true") forces are from single-point DFT calculations on the same configurations. Left: $\mathbf{F}_\mathrm{total}$ vs. $\mathbf{F}_\mathrm{true}$; middle: $\mathbf{F}_\mathrm{physical}$ vs.
 $\mathbf{F}_\mathrm{true}$; right: error distribution of recoverd $\mathbf{F}_\mathrm{physical}$.
 
-<p align="center"><img src="figures/parity.png" width="100%"></p>
+<p align="center"><img src="figures/parity.jpeg" width="100%"></p>
 
 ---
 
