@@ -24,40 +24,41 @@ The main entry point is **`ForceCorrector.py`**.
 
 ## 1. Objective
 
-**Problem.** In enhanced sampling molecular dynamics (e.g., metadynamics, umbrella sampling, steered MD), a bias potential $V_\mathrm{bias}(\mathbf{s}(\mathbf{R}))$, defined over a set of collective variables (CVs) $\mathbf{s} = \{s_k\}$, is added to the physical potential energy surface (PES) to accelerate the sampling of rare events. The nuclear forces propagated by the integrator, and written to the force output by the MD engine (CP2K with PLUMED), are therefore the **total** forces, i.e., the sum of the physical (DFT) and bias contributions acting on each atom:
+**Problem.** In enhanced sampling molecular dynamics (e.g., metadynamics, umbrella sampling, steered MD), a bias potential $`V_\mathrm{bias}(\mathbf{s}(\mathbf{R}))`$, defined over a set of collective variables (CVs) $`\mathbf{s} = \{s_k\}`$, is added to the physical potential energy surface (PES) to accelerate the sampling of rare events. The nuclear forces propagated by the integrator, and written to the force output by the MD engine (CP2K with PLUMED), are therefore the **total** forces, i.e., the sum of the physical (DFT) and bias contributions acting on each atom:
 
-$$
+```math
 \mathbf{F}_{\mathrm{total}}(t) = \mathbf{F}_{\mathrm{physical}}(t) + \mathbf{F}_{\mathrm{bias}}(t)
-$$
+```
 
 where
 
-$$\mathbf{F}_\mathrm{bias} = -\frac{\partial V_\mathrm{bias}}{\partial \mathbf{R}}
-$$
+```math
+\mathbf{F}_\mathrm{bias} = -\frac{\partial V_\mathrm{bias}}{\partial \mathbf{R}}
+```
 
-Training a machine-learned interatomic potential (MLIP) requires the physical force $\mathbf{F}_\mathrm{physical}$, i.e., the force from an unbiased DFT calculation for the same atomic configuration. In CP2K, the forces written are the total forces $\mathbf{F}_\mathrm{total}$. $\mathbf{F}_\mathrm{bias}$ therefore must be reconstructed from the PLUMED output and subtracted from the total force to get $\mathbf{F}_{\mathrm{physical}}$.
+Training a machine-learned interatomic potential (MLIP) requires the physical force $`\mathbf{F}_\mathrm{physical}`$, i.e., the force from an unbiased DFT calculation for the same atomic configuration. In CP2K, the forces written are the total forces $`\mathbf{F}_\mathrm{total}`$. $`\mathbf{F}_\mathrm{bias}`$ therefore must be reconstructed from the PLUMED output and subtracted from the total force to get $`\mathbf{F}_{\mathrm{physical}}`$.
 
 **Solution.** Because the bias depends on the atomic positions only
-through the CVs, the bias force on atom $i$ follows from the chain rule,
-summed over all CVs $k$:
+through the CVs, the bias force on atom $`i`$ follows from the chain rule,
+summed over all CVs $`k`$:
 
-$$
+```math
 \mathbf{F}_\mathrm{bias}^{i}(t) = -\frac{\partial V_\mathrm{bias}}{\partial \mathbf{R}_i}
 = \sum_k f_k(t)\, \frac{\partial s_k}{\partial \mathbf{R}_i},
 \qquad
 f_k(t) = -\frac{\partial V_\mathrm{bias}}{\partial s_k}
-$$
+```
 
-Here $f_k(t)$ is the scalar bias force acting on CV $k$, and $\partial s_k / \partial \mathbf{R}_i$ is the gradient of CV $k$ with respect to the position of atom $i$. PLUMED writes both quantities at every MD step: $f_k(t)$ through the `DUMPFORCES` action and $\partial s_k / \partial \mathbf{R}_i$ through the `DUMPDERIVATIVES` action. Once $\mathbf{F}_\mathrm{bias}$ has been reconstructed, the physical force follows by subtraction, $\mathbf{F}_\mathrm{physical}(t) = \mathbf{F}_\mathrm{total}(t) - \mathbf{F}_\mathrm{bias}(t)$. This step does not depend on the CV type and is implemented in `src/ComputeBias.py`.
+Here $`f_k(t)`$ is the scalar bias force acting on CV $`k`$, and $`\partial s_k / \partial \mathbf{R}_i`$ is the gradient of CV $`k`$ with respect to the position of atom $`i`$. PLUMED writes both quantities at every MD step: $`f_k(t)`$ through the `DUMPFORCES` action and $`\partial s_k / \partial \mathbf{R}_i`$ through the `DUMPDERIVATIVES` action. Once $`\mathbf{F}_\mathrm{bias}`$ has been reconstructed, the physical force follows by subtraction, $`\mathbf{F}_\mathrm{physical}(t) = \mathbf{F}_\mathrm{total}(t) - \mathbf{F}_\mathrm{bias}(t)`$. This step does not depend on the CV type and is implemented in `src/ComputeBias.py`.
 
-The only CV-type-specific step is mapping the derivatives written by PLUMED onto atoms. For chain-geometric CVs (`ANGLE`, `TORSION`), PLUMED internally duplicates every internal atom of the chain before computing derivatives, so a CV defined on $N$ atoms produces $2(N-1)$ derivative
-vectors in `cv_derivs` rather than $N$. (`DISTANCE`, with $N = 2$, has no internal atom and needs no correction.) The per-atom gradient is recovered by summing the two vectors that belong to each internal atom; this is done by `n_slots()` and `slots_to_atoms()` in `ForceCorrector.py`. The full derivation is given in **[`MATH.md`](MATH.md)**.
+The only CV-type-specific step is mapping the derivatives written by PLUMED onto atoms. For chain-geometric CVs (`ANGLE`, `TORSION`), PLUMED internally duplicates every internal atom of the chain before computing derivatives, so a CV defined on $`N`$ atoms produces $`2(N-1)`$ derivative
+vectors in `cv_derivs` rather than $`N`$. (`DISTANCE`, with $`N = 2`$, has no internal atom and needs no correction.) The per-atom gradient is recovered by summing the two vectors that belong to each internal atom; this is done by `n_slots()` and `slots_to_atoms()` in `ForceCorrector.py`. The full derivation is given in **[`MATH.md`](MATH.md)**.
 
 The tool currently supports chain-geometric CVs only; see
 [§7](#7-scope-and-limitations) for the cases that are out of scope.
 
-**Example.** Diels-Alder reaction biased with `MOVINGRESTRAINT` on two `DISTANCE` CVs. Reference ("true") forces are from single-point DFT calculations on the same configurations. Left: $\mathbf{F}_\mathrm{total}$ vs. $\mathbf{F}_\mathrm{true}$; middle: $\mathbf{F}_\mathrm{physical}$ vs.
-$\mathbf{F}_\mathrm{true}$; right: error distribution of recoverd $\mathbf{F}_\mathrm{physical}$.
+**Example.** Diels-Alder reaction biased with `MOVINGRESTRAINT` on two `DISTANCE` CVs. Reference ("true") forces are from single-point DFT calculations on the same configurations. Left: $`\mathbf{F}_\mathrm{total}`$ vs. $`\mathbf{F}_\mathrm{true}`$; middle: $`\mathbf{F}_\mathrm{physical}`$ vs.
+$`\mathbf{F}_\mathrm{true}`$; right: error distribution of recovered $`\mathbf{F}_\mathrm{physical}`$.
 
 <p align="center"><img src="figures/parity.jpeg" width="100%"></p>
 
@@ -81,7 +82,7 @@ pip install pyyaml   # optional: only needed for YAML input (--config)
 | Forces (`--frc`) | CP2K `<PROJECT>-frc-1.xyz` | Total forces per atom, per frame |
 | Positions (`--pos`, optional) | CP2K `<PROJECT>-pos-1.xyz` | Positions and energy (Hartree); required for `--out-extxyz` |
 | Cell (`--cell-file`, optional) | CP2K `<PROJECT>-1.cell` | Time-dependent cell; alternative to `--lattice` |
-| `cv_force` (`--cv-force`) | PLUMED `DUMPFORCES` | Scalar bias force $f_k$ per CV, per step |
+| `cv_force` (`--cv-force`) | PLUMED `DUMPFORCES` | Scalar bias force $`f_k`$ per CV, per step |
 | `cv_derivs` (`--cv-derivs`) | PLUMED `DUMPDERIVATIVES` | Raw CV derivatives per step |
 | `COLVAR` (`--colvar`, optional) | PLUMED `PRINT` | CV values; used only with `--in-extxyz`. Found automatically if named `COLVAR` and placed next to `cv_force` |
 
@@ -91,7 +92,7 @@ pip install pyyaml   # optional: only needed for YAML input (--config)
 Each trajectory frame must be paired with the PLUMED rows (`cv_force`, `cv_derivs`) of the same MD step; a one-step mismatch silently subtracts
 the wrong bias. How this pairing is done depends on the input mode:
 
-**Non-CP2K input (`--in-extxyz`).** A single extended-XYZ file with positions, forces and energy (units: $\mathrm{\AA}$, eV, eV/$\mathrm{\AA}$) replaces `--frc`/`--pos`. Since such a file may lack a reliable time field, no time matching is done; instead, each CV is recomputed from the positions and matched to the CV values in PLUMED's `COLVAR` file (`cv_force` holds only forces, not CV values). A file named `COLVAR` next to `cv_force` is used automatically.
+**Non-CP2K input (`--in-extxyz`).** A single extended-XYZ file with positions, forces and energy (units: $`\mathring{\mathrm{A}}`$, eV, eV/$`\mathring{\mathrm{A}}`$) replaces `--frc`/`--pos`. Since such a file may lack a reliable time field, no time matching is done; instead, each CV is recomputed from the positions and matched to the CV values in PLUMED's `COLVAR` file (`cv_force` holds only forces, not CV values). A file named `COLVAR` next to `cv_force` is used automatically.
 
 Inputs are given either as a YAML file (`--config`) or as CLI flags.
 
@@ -130,7 +131,7 @@ frames:
 **Required keys:**
 - `frc` or `in_extxyz` (exactly one)
 - `cv_force` and `cv_derivs`
-- `cvs` (ordered list) or `cv_atoms` (name $\rightarrow$ atoms; order is read from the `#! FIELDS` header of `cv_force`)
+- `cvs` (ordered list) or `cv_atoms` (name $`\rightarrow`$ atoms; order is read from the `#! FIELDS` header of `cv_force`)
 
 All other keys are optional and default to the CLI values ([§3.2](#32-cli-reference)).
 
@@ -161,7 +162,7 @@ Run `python ForceCorrector.py -h` for the full list.
 **Cell / lattice**
 | Flag | Description |
 |---|---|
-| `--lattice V [V ...]` | 9 values (full 3×3, row-major) or 3 (orthorhombic a,b,c), in $\mathrm{\AA}$ |
+| `--lattice V [V ...]` | 9 values (full 3×3, row-major) or 3 (orthorhombic a,b,c), in $`\mathring{\mathrm{A}}`$ |
 | `--cell-file FILE` | CP2K cell file |
 | `--no-pbc` | Set `pbc` to `F F F` (default `T T T`) |
 
@@ -192,10 +193,10 @@ Run `python ForceCorrector.py -h` for the full list.
 
 | Output | Format | Written |
 |---|---|---|
-| `--out-xyz` | XYZ trajectory of $\mathbf{F}_\mathrm{physical}$ | always |
-| `--out-flat` | Plain-text `nframes × 3N` array of $\mathbf{F}_\mathrm{physical}$ | always |
-| `--out-bias-xyz` | XYZ trajectory of the reconstructed $\mathbf{F}_\mathrm{bias}$ | if requested |
-| `--out-extxyz` | Extended XYZ for MLIP training: species, positions ($\mathrm{\AA}$), forces (eV/$\mathrm{\AA}$), energy (eV), `Lattice`, `pbc` | if requested (needs `--pos` in `--frc` mode) |
+| `--out-xyz` | XYZ trajectory of $`\mathbf{F}_\mathrm{physical}`$ | always |
+| `--out-flat` | Plain-text `nframes × 3N` array of $`\mathbf{F}_\mathrm{physical}`$ | always |
+| `--out-bias-xyz` | XYZ trajectory of the reconstructed $`\mathbf{F}_\mathrm{bias}`$ | if requested |
+| `--out-extxyz` | Extended XYZ for MLIP training: species, positions ($`\mathring{\mathrm{A}}`$), forces (eV/$`\mathring{\mathrm{A}}`$), energy (eV), `Lattice`, `pbc` | if requested (needs `--pos` in `--frc` mode) |
 
 In `--out-extxyz`, a static `--lattice` is written to every frame; with `--cell-file`, each frame gets its own cell.
 
@@ -283,12 +284,12 @@ Codes
 
 | Quantity | Source unit | Written unit |
 |---|---|---|
-| Forces (CP2K) | eV/$\mathrm{\AA}$ (requires `UNIT eV*angstrom^-1` in `&MOTION/&PRINT/&FORCES`) | eV/$\mathrm{\AA}$ (unchanged) |
-| PLUMED `cv_force` | eV per CV unit (PLUMED `UNITS LENGTH=A ENERGY=eV`): eV/$\mathrm{\AA}$ for `DISTANCE`, eV/rad for `ANGLE`/`TORSION` | unchanged |
-| PLUMED `cv_derivs` | CV unit per $\mathrm{\AA}$: dimensionless for `DISTANCE`, rad/$\mathrm{\AA}$ for `ANGLE`/`TORSION` | unchanged |
-| $\mathbf{F}_\mathrm{bias} = \sum_k f_k\,\partial s_k/\partial \mathbf{R}_i$ | eV/$\mathrm{\AA}$ for all CV types | eV/$\mathrm{\AA}$ |
+| Forces (CP2K) | eV/$`\mathring{\mathrm{A}}`$ (requires `UNIT eV*angstrom^-1` in `&MOTION/&PRINT/&FORCES`) | eV/$`\mathring{\mathrm{A}}`$ (unchanged) |
+| PLUMED `cv_force` | eV per CV unit (PLUMED `UNITS LENGTH=A ENERGY=eV`): eV/$`\mathring{\mathrm{A}}`$ for `DISTANCE`, eV/rad for `ANGLE`/`TORSION` | unchanged |
+| PLUMED `cv_derivs` | CV unit per $`\mathring{\mathrm{A}}`$: dimensionless for `DISTANCE`, rad/$`\mathring{\mathrm{A}}`$ for `ANGLE`/`TORSION` | unchanged |
+| $`\mathbf{F}_\mathrm{bias} = \sum_k f_k\,\partial s_k/\partial \mathbf{R}_i`$ | eV/$`\mathring{\mathrm{A}}`$ for all CV types | eV/$`\mathring{\mathrm{A}}`$ |
 | Energy (CP2K) | Hartree | eV (`1 Ha = 27.211386245988 eV`) |
-| Lattice | $\mathrm{\AA}$ | $\mathrm{\AA}$ (unchanged) |
+| Lattice | $`\mathring{\mathrm{A}}`$ | $`\mathring{\mathrm{A}}`$ (unchanged) |
 
 ---
 
